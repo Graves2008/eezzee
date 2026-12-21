@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Watchlist">
+<title>Watchlist</title>
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--ink:#17202e;--dim:#5c6879;--line:#d9dee7;--accent:#2f55d4;--on:#fff;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#10151f;--card:#1a2130;--ink:#eef1f7;--dim:#9aa6ba;--line:#2c3649;--accent:#8ea8ff;--on:#10151f;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:640px;margin:auto;padding:16px}
+h1{margin:8px 0 12px;font-size:28px}
+input,select,button{font:inherit;font-size:16px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+input[type=search],#key{width:100%}
+nav{display:flex;gap:6px;margin:12px 0;flex-wrap:wrap}
+button[aria-pressed=true]{background:var(--accent);color:var(--on);border-color:var(--accent)}
+article{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+img,.noimg{width:72px;height:108px;object-fit:cover;border-radius:6px;background:var(--line);flex:none}
+article h2{font-size:17px;margin:0}
+p{margin:4px 0;color:var(--dim);font-size:14px}
+details p{color:var(--ink)}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+footer{margin-top:32px}
+</style>
+</head>
+<body>
+<main>
+<h1>Watchlist</h1>
+<div id="setup" hidden>
+<p>Paste your TMDB API key or read access token (themoviedb.org, Settings, API). It stays in this browser.</p>
+<input id="key" autocomplete="off" aria-label="TMDB key"><div class="row"><button id="saveKey">Save key</button></div>
+</div>
+<input type="search" id="q" placeholder="Search movies and shows" aria-label="Search movies and shows">
+<nav id="tabs"></nav>
+<div id="list"></div>
+<footer>
+<div class="row"><button id="backup">Back up lists</button><button id="restore">Restore</button><button id="change">Change key</button></div>
+<input type="file" id="file" accept=".json" hidden>
+<p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{$('list').textContent='Could not save. Check that private browsing is off.'}};
+const TABS={want:'To watch',watching:'Watching',done:'Watched'};
+let saved=load('saved',{}),key=load('key',''),tab='want',results=[],timer;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+
+function draw(){
+  const searching=$('q').value.trim();
+  $('setup').hidden=!!key;
+  $('tabs').innerHTML=Object.entries(TABS).map(([k,v])=>`<button data-tab="${k}" aria-pressed="${!searching&&k===tab}">${v} (${Object.values(saved).filter(x=>x.status===k).length})</button>`).join('');
+  const items=searching?results:Object.values(saved).filter(x=>x.status===tab);
+  $('list').innerHTML=items.map(r=>{
+    const s=saved[r.id],m=s||r;
+    return `<article>${m.poster?`<img src="https://image.tmdb.org/t/p/w185${esc(m.poster)}" alt="">`:'<div class="noimg"></div>'}
+    <div><h2>${esc(m.title)}</h2><p>${m.type==='tv'?'Show':'Movie'} ${esc(m.year)}</p>
+    <details><summary>About</summary><p>${esc(m.about)}</p></details>
+    <div class="row"><select data-id="${esc(r.id)}" aria-label="List for ${esc(m.title)}"><option value="">${s?'Remove':'Add to list'}</option>${Object.entries(TABS).map(([k,v])=>`<option value="${k}" ${s?.status===k?'selected':''}>${v}</option>`).join('')}</select>
+    ${s&&m.type==='tv'?`<input data-ep="${esc(r.id)}" value="${esc(s.ep||'')}" placeholder="Last seen, e.g. S2 E5" aria-label="Last episode seen" size="18">`:''}</div></div></article>`;
+  }).join('')||`<p>${searching?'No results yet.':'Nothing here. Search above to add a title.'}</p>`;
+}
+
+async function search(){
+  const q=$('q').value.trim();
+  if(!q||!key){results=[];return draw()}
+  const token=key.length>40;
+  const url='https://api.themoviedb.org/3/search/multi?query='+encodeURIComponent(q)+(token?'':'&api_key='+encodeURIComponent(key));
+  try{
+    const res=await fetch(url,token?{headers:{Authorization:'Bearer '+key}}:{});
+    if(!res.ok)throw new Error(res.status===401?'TMDB rejected the key. Tap Change key.':'TMDB error '+res.status);
+    const data=await res.json();
+    if(q!==$('q').value.trim())return;
+    results=data.results.filter(x=>x.media_type!=='person').map(x=>({id:x.media_type+x.id,type:x.media_type,title:x.title||x.name,year:(x.release_date||x.first_air_date||'').slice(0,4),poster:x.poster_path,about:x.overview}));
+    draw();
+  }catch(e){$('list').textContent=e.message}
+}
+
+$('q').oninput=()=>{clearTimeout(timer);results=[];draw();timer=setTimeout(search,350)};
+$('tabs').onclick=e=>{const b=e.target.closest('[data-tab]');if(b){tab=b.dataset.tab;$('q').value='';draw()}};
+$('list').onchange=e=>{
+  const {id,ep}=e.target.dataset;
+  if(ep){saved[ep].ep=e.target.value}
+  else if(id){
+    if(e.target.value)saved[id]={...(saved[id]||results.find(x=>x.id===id)),status:e.target.value};
+    else delete saved[id];
+  }else return;
+  save('saved',saved);if(id)draw();
+};
+$('saveKey').onclick=()=>{key=$('key').value.trim();save('key',key);draw();search()};
+$('change').onclick=()=>{key='';draw();scrollTo(0,0)};
+$('backup').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(saved)],{type:'application/json'}));a.download='watchlist.json';a.click()};
+$('restore').onclick=()=>$('file').click();
+$('file').onchange=async e=>{try{Object.assign(saved,JSON.parse(await e.target.files[0].text()));save('saved',saved);draw()}catch{$('list').textContent='That file is not a watchlist backup.'}};
+draw();
+</script>
+</body>
+</html>
